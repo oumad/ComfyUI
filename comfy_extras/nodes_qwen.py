@@ -9,20 +9,6 @@ from typing_extensions import override
 from comfy_api.latest import ComfyExtension, io
 
 
-def calculate_dimensions(target_area: float, ratio: float) -> tuple[int, int]:
-    if ratio <= 0:
-        # fallback to square
-        width = height = math.sqrt(target_area)
-    else:
-        width = math.sqrt(target_area * ratio)
-        height = width / ratio
-
-    width = max(1, round(width / 32) * 32)
-    height = max(1, round(height / 32) * 32)
-
-    return int(width), int(height)
-
-
 class TextEncodeQwenImageEdit(io.ComfyNode):
     @classmethod
     def define_schema(cls):
@@ -86,6 +72,18 @@ class QwenImageInpaintConditioning(io.ComfyNode):
                     default=True,
                     tooltip="When enabled, provide the resized mask as noise mask so sampling only affects the painted region.",
                 ),
+                io.Int.Input(
+                    "target_width",
+                    default=0,
+                    min=0,
+                    tooltip="Optional width override in pixels. Leave at 0 to keep the image width.",
+                ),
+                io.Int.Input(
+                    "target_height",
+                    default=0,
+                    min=0,
+                    tooltip="Optional height override in pixels. Leave at 0 to keep the image height.",
+                ),
             ],
             outputs=[
                 io.Conditioning.Output(display_name="positive"),
@@ -95,14 +93,37 @@ class QwenImageInpaintConditioning(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, positive, negative, vae, image, mask, use_noise_mask=True) -> io.NodeOutput:
+    def execute(
+        cls,
+        positive,
+        negative,
+        vae,
+        image,
+        mask,
+        use_noise_mask=True,
+        target_width: int = 0,
+        target_height: int = 0,
+    ) -> io.NodeOutput:
         if image.ndim != 4:
             raise ValueError("Expected image tensor with shape [B, H, W, C].")
 
         image = image[:, :, :, :3]
         batch, height, width, _ = image.shape
 
-        target_width, target_height = calculate_dimensions(1024 * 1024, width / height if height > 0 else 1.0)
+        if target_width is None:
+            target_width = 0
+        if target_height is None:
+            target_height = 0
+
+        requested_width = float(target_width) if target_width and target_width > 0 else float(width)
+        requested_height = float(target_height) if target_height and target_height > 0 else float(height)
+
+        if target_width and target_width > 0 and (not target_height or target_height <= 0):
+            scale = requested_width / max(1.0, float(width))
+            requested_height = max(1.0, float(height) * scale)
+        elif target_height and target_height > 0 and (not target_width or target_width <= 0):
+            scale = requested_height / max(1.0, float(height))
+            requested_width = max(1.0, float(width) * scale)
 
         spacial_scale = vae.spacial_compression_encode()
         if isinstance(spacial_scale, tuple):
@@ -110,8 +131,14 @@ class QwenImageInpaintConditioning(io.ComfyNode):
         spacial_scale = int(spacial_scale)
         align_multiple = max(1, spacial_scale * 2)
 
-        target_width = max(align_multiple, round(target_width / align_multiple) * align_multiple)
-        target_height = max(align_multiple, round(target_height / align_multiple) * align_multiple)
+        target_width = max(
+            align_multiple,
+            round(requested_width / align_multiple) * align_multiple,
+        )
+        target_height = max(
+            align_multiple,
+            round(requested_height / align_multiple) * align_multiple,
+        )
 
         samples = image.movedim(-1, 1)
         resized = comfy.utils.common_upscale(samples, target_width, target_height, "area", "disabled")
