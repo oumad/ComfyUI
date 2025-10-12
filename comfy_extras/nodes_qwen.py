@@ -72,18 +72,6 @@ class QwenImageInpaintConditioning(io.ComfyNode):
                     default=True,
                     tooltip="When enabled, provide the resized mask as noise mask so sampling only affects the painted region.",
                 ),
-                io.Int.Input(
-                    "target_width",
-                    default=0,
-                    min=0,
-                    tooltip="Optional width override in pixels. Leave at 0 to keep the image width.",
-                ),
-                io.Int.Input(
-                    "target_height",
-                    default=0,
-                    min=0,
-                    tooltip="Optional height override in pixels. Leave at 0 to keep the image height.",
-                ),
             ],
             outputs=[
                 io.Conditioning.Output(display_name="positive"),
@@ -101,8 +89,6 @@ class QwenImageInpaintConditioning(io.ComfyNode):
         image,
         mask,
         use_noise_mask=True,
-        target_width: int = 0,
-        target_height: int = 0,
     ) -> io.NodeOutput:
         if image.ndim != 4:
             raise ValueError("Expected image tensor with shape [B, H, W, C].")
@@ -110,20 +96,8 @@ class QwenImageInpaintConditioning(io.ComfyNode):
         image = image[:, :, :, :3]
         batch, height, width, _ = image.shape
 
-        if target_width is None:
-            target_width = 0
-        if target_height is None:
-            target_height = 0
-
-        requested_width = float(target_width) if target_width and target_width > 0 else float(width)
-        requested_height = float(target_height) if target_height and target_height > 0 else float(height)
-
-        if target_width and target_width > 0 and (not target_height or target_height <= 0):
-            scale = requested_width / max(1.0, float(width))
-            requested_height = max(1.0, float(height) * scale)
-        elif target_height and target_height > 0 and (not target_width or target_width <= 0):
-            scale = requested_height / max(1.0, float(height))
-            requested_width = max(1.0, float(width) * scale)
+        requested_width = float(width)
+        requested_height = float(height)
 
         spacial_scale = vae.spacial_compression_encode()
         if isinstance(spacial_scale, tuple):
