@@ -240,6 +240,17 @@ def recursive_search(directory: str, excluded_dir_names: list[str] | None=None) 
     if excluded_dir_names is None:
         excluded_dir_names = []
 
+    # Check if this directory should be skipped for scanning
+    # Look for .comfy_skip_scan marker file
+    skip_scan_marker = os.path.join(directory, ".comfy_skip_scan")
+    if os.path.exists(skip_scan_marker):
+        logging.info(f"Skipping recursive scan of {directory} due to .comfy_skip_scan marker")
+        # Return minimal info - directory exists but no files listed
+        try:
+            return [], {directory: os.path.getmtime(directory)}
+        except FileNotFoundError:
+            return [], {}
+
     result = []
     dirs = {}
 
@@ -255,7 +266,22 @@ def recursive_search(directory: str, excluded_dir_names: list[str] | None=None) 
     filenames: list[str]
 
     for dirpath, subdirs, filenames in os.walk(directory, followlinks=True, topdown=True):
-        subdirs[:] = [d for d in subdirs if d not in excluded_dir_names]
+        # Check each subdirectory for skip marker before descending
+        subdirs_to_remove = []
+        for d in subdirs:
+            if d in excluded_dir_names:
+                subdirs_to_remove.append(d)
+                continue
+            subdir_path = os.path.join(dirpath, d)
+            # Check for .comfy_skip_scan marker in subdirectories
+            if os.path.exists(os.path.join(subdir_path, ".comfy_skip_scan")):
+                logging.info(f"Skipping recursive scan of subdirectory {subdir_path} due to .comfy_skip_scan marker")
+                subdirs_to_remove.append(d)
+
+        # Remove directories that should be skipped
+        for d in subdirs_to_remove:
+            subdirs.remove(d)
+
         for file_name in filenames:
             try:
                 relative_path = os.path.relpath(os.path.join(dirpath, file_name), directory)
@@ -337,7 +363,15 @@ def cached_filename_list_(folder_name: str) -> tuple[list[str], dict[str, float]
     for x in out[1]:
         time_modified = out[1][x]
         folder = x
-        if os.path.getmtime(folder) != time_modified:
+        # Skip mtime check for directories with .comfy_skip_scan marker
+        # This prevents cache invalidation from network path mtime changes
+        if os.path.exists(os.path.join(folder, ".comfy_skip_scan")):
+            continue
+        try:
+            if os.path.getmtime(folder) != time_modified:
+                return None
+        except (FileNotFoundError, OSError):
+            # If we can't get mtime, invalidate cache for safety
             return None
 
     folders = folder_names_and_paths[folder_name]
